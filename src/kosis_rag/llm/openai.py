@@ -15,6 +15,26 @@ from kosis_rag.llm.config import LLMConfig, require_key
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_TEMPERATURE = 0.0  # the stage 2 re-ranker's defaults: temperature 0, 512 tokens, no seed
 DEFAULT_MAX_TOKENS = 512
+REASONING_LEVELS = ("off", "low", "medium", "xhigh")  # LLMConfig.reasoning (Qwen 3.8 on vLLM)
+THINK_END = "</think>"  # a server without a reasoning parser leaves the thinking in the answer text
+
+
+def reasoning_body(level: str | None) -> dict[str, Any]:
+    """The request's extra_body for LLMConfig.reasoning: {} for None (nothing sent, as before), thinking off for
+    "off", else thinking on at that effort. Raises ValueError for an unknown level."""
+    if level is None:
+        return {}
+    if level not in REASONING_LEVELS:
+        raise ValueError(f"unknown reasoning level {level!r}; known: {', '.join(REASONING_LEVELS)}")
+    if level == "off":
+        return {"chat_template_kwargs": {"enable_thinking": False}}
+    return {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": level}}
+
+
+def answer_text(content: str | None) -> str:
+    """The answer without a leading thinking block (text up to the last </think>); unchanged when there is none."""
+    text = content or ""
+    return text.rsplit(THINK_END, 1)[1].lstrip() if THINK_END in text else text
 
 
 class OpenAIClient:
@@ -59,7 +79,9 @@ class OpenAIClient:
         from openai import OpenAI
 
         key = require_key(self.config)
-        extra = {"seed": self.seed} if self.seed is not None else {}
+        extra: dict[str, Any] = {"seed": self.seed} if self.seed is not None else {}
+        if body := reasoning_body(self.config.reasoning):  # only when a level is set: the request is as before otherwise
+            extra["extra_body"] = body
         client_args: dict[str, Any] = {"timeout": self.config.timeout} if self.config.timeout is not None else {}
         if self.config.base_url:  # an OpenAI-compatible server (T3-23: a local vLLM model as stage 2)
             client_args["base_url"] = self.config.base_url
@@ -68,5 +90,8 @@ class OpenAIClient:
             response_format={"type": "json_object"},
             messages=[{"role": "system", "content": system}, *(history or []), {"role": "user", "content": user}],
             **extra)
-        return SimpleNamespace(status=STATUS_OK, text=r.choices[0].message.content or "", attempts=1, error=None,
+        text = r.choices[0].message.content or ""
+        if self.config.reasoning not in (None, "off"):
+            text = answer_text(text)
+        return SimpleNamespace(status=STATUS_OK, text=text, attempts=1, error=None,
                                usage={"input_tokens": r.usage.prompt_tokens, "output_tokens": r.usage.completion_tokens})

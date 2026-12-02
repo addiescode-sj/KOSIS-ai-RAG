@@ -17,9 +17,11 @@ from pydantic import SecretStr
 from kosis_rag.llm.clova_rerank import ClovaReranker
 from kosis_rag.llm.config import LLMConfig
 from kosis_rag.llm.openai import OpenAIClient
-from kosis_rag.rerank.constants import CLOVA_RERANK_MODEL, GPT_MODEL, MODEL, PROMPT_VERSION
+from kosis_rag.rerank.constants import CLOVA_RERANK_MODEL, GPT_MODEL, MODEL, PROMPT_MAX_TOKENS, PROMPT_VERSION
 from kosis_rag.rerank.hcx import HcxSelector
 from kosis_rag.rerank.stage2 import Select
+
+TextOf = dict[str, str] | Callable[[str, str], str]  # key -> passage, or (key, question) -> passage (T3-81, v6m)
 
 # stage 2 name -> (LLMConfig.provider, default model)
 STAGE2_LLM: dict[str, tuple[str, str]] = {
@@ -43,16 +45,41 @@ def default_config(name: str, *, api_key: str | SecretStr | None = None, thinkin
                      base_url=base_url or None)
 
 
+def request_config(config: LLMConfig, prompt_version: str) -> LLMConfig:
+    """The config a prompt's requests run with (T3-81): a prompt in PROMPT_MAX_TOKENS asks for no thinking and that
+    output cap; any other prompt keeps the caller's config as it is.
+
+    In: config = the caller's LLM settings; a field the caller set wins (reasoning, thinking, max_tokens).
+    Out: the same object, or a copy with reasoning "off" (openai with a base_url only: the OpenAI API does not know
+        that field) and max_tokens. HCX sends thinking.effort itself ("none" by default). With thinking on, max_tokens
+        is left alone: thinking tokens count toward the cap. Side effects: none. Node: none.
+    """
+    cap = PROMPT_MAX_TOKENS.get(prompt_version)
+    if cap is None:
+        return config
+    update: dict[str, object] = {}
+    if config.provider == "openai":
+        thinks = config.reasoning not in (None, "off")
+        if config.reasoning is None and config.base_url:
+            update["reasoning"] = "off"
+    else:
+        thinks = config.thinking != "none"
+    if config.max_tokens is None and not thinks:
+        update["max_tokens"] = cap
+    return config.model_copy(update=update) if update else config
+
+
 def clova(text_of: dict[str, str], config: LLMConfig, prompt_version: str = PROMPT_VERSION) -> Select:
     # the CLOVA reranker API only scores passages: it has no prompt, so prompt_version does not apply (T2-47)
     return ClovaReranker(text_of=text_of, config=config)
 
 
-def hcx(text_of: dict[str, str], config: LLMConfig, prompt_version: str = PROMPT_VERSION) -> Select:
-    return HcxSelector(text_of=text_of, config=config, prompt_version=prompt_version)
+def hcx(text_of: TextOf, config: LLMConfig, prompt_version: str = PROMPT_VERSION) -> Select:
+    return HcxSelector(text_of=text_of, config=request_config(config, prompt_version), prompt_version=prompt_version)
 
 
-def gpt(text_of: dict[str, str], config: LLMConfig, prompt_version: str = PROMPT_VERSION) -> Select:
+def gpt(text_of: TextOf, config: LLMConfig, prompt_version: str = PROMPT_VERSION) -> Select:
+    config = request_config(config, prompt_version)
     return HcxSelector(text_of=text_of, config=config, client=OpenAIClient(config), prompt_version=prompt_version)
 
 

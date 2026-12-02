@@ -86,9 +86,20 @@ def load_resources(*, spec: IndexSpec, options: SearchOptions, llm: LLMConfig | 
     if select is None and o.stage2 not in OFF:
         if o.stage2 not in selectors.LLM_RERANKERS:
             raise ValueError(f"unknown STAGE2 {o.stage2!r}; known: none, {', '.join(selectors.LLM_RERANKERS)}")
-        text_of = text_of or {r.info.key: text.build_doc(r, fmt)["embed_text"] for r in records}
+        from kosis_rag.rerank.constants import CARD_PROMPTS, QUESTION_CARD_PROMPTS
+
+        if o.stage2_prompt in QUESTION_CARD_PROMPTS and o.stage2 != "clova":  # T3-81: a card per question
+            card_records = {r.info.key: r for r in records}
+
+            def stage2_text(key: str, question: str) -> str:
+                return text.card_text(card_records[key], question=question)
+        elif o.stage2_prompt in CARD_PROMPTS:  # T2-48: the selector reads short cards; stage 1 keeps its passages
+            stage2_text = {r.info.key: text.card_text(r) for r in records}
+        else:
+            text_of = text_of or {r.info.key: text.build_doc(r, fmt)["embed_text"] for r in records}
+            stage2_text = text_of
         stage2_llm = llm or selectors.default_config(o.stage2)
-        select = selectors.LLM_RERANKERS[o.stage2](text_of, stage2_llm, prompt_version=o.stage2_prompt)
+        select = selectors.LLM_RERANKERS[o.stage2](stage2_text, stage2_llm, prompt_version=o.stage2_prompt)
     elif select is None:
         stage2_llm = None  # stage 2 off
 

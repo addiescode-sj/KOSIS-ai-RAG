@@ -36,6 +36,9 @@ class LLMConfig(BaseModel):
     # do not use it (HCXClient keeps Phase 1's RETRY_DELAYS)
     timeout: float | None = None  # request timeout in seconds; None = the client's default (clova_chat: 60)
     base_url: str | None = None  # openai only: an OpenAI-compatible server (e.g. vLLM .../v1); None = OpenAI (T3-23)
+    # openai only, a self-hosted Qwen 3.8 (vLLM): this request's reasoning level, sent as chat_template_kwargs.
+    # None = nothing is sent (the server's default, as before) | "off" | "low" | "medium" | "xhigh"
+    reasoning: str | None = None
 
 
 def require_key(config: LLMConfig | None) -> str | None:
