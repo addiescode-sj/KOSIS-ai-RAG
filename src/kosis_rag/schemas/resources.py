@@ -63,7 +63,8 @@ class SearchOptions(BaseModel):
     stage2: str = "none"  # clova | hcx | gpt | none (STAGE2)
     stage2_k: int = 20
     # T2-47: the hcx / gpt selector's prompt. v4 (as before) | v4m: v4 + a "together" verdict (stage2_together)
-    stage2_prompt: Literal["v4", "v4m"] = "v4"
+    # v5m: short cards, the model counts | v6m (T3-81): question cards, code counts the conditions and ranks
+    stage2_prompt: Literal["v4", "v4m", "v5m", "v6m"] = "v4"
     answer_k: int = 5  # candidate tables handed to gate / guide when a request gives no k (ANSWER_K, T2-39)
     hq_weight: float = 1.0  # RRF weight of the question lists (HQ_WEIGHT)
     bm25_weight: float = 1.0  # RRF weight of the BM25 list (BM25_WEIGHT); 0 = dense order only (T3-23)
